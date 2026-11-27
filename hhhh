@@ -1,0 +1,265 @@
+do
+    local PC = _G.PC or getgenv().PC
+    if not PC then return end
+
+    local Players = PC.Players
+    local LP = PC.LP
+    local UIS = PC.UIS
+    local RS = PC.RS
+    local T = PC.T
+    local cfg = PC.cfg
+    local toast = PC.toast
+
+    cfg.rage = cfg.rage or false
+    cfg.rageActive = cfg.rageActive or false
+    cfg.rageDelay = cfg.rageDelay or 0.03
+
+    local rageThread = nil
+    local camConn = nil
+    local lockConn = nil
+    local endConn = nil
+    local rageTarget = nil
+    local savedCamera = nil
+    local frozenCFrame = nil
+
+    local function getRoot()
+        local c = LP.Character
+        if c then
+            local hrp = c:FindFirstChild("HumanoidRootPart")
+            local hum = c:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.Health > 0 then return hrp end
+        end
+    end
+
+    local function nearestTarget()
+        local myRoot = getRoot()
+        local best, bestDist = nil, math.huge
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then
+                local c = p.Character
+                if c then
+                    local hum = c:FindFirstChildOfClass("Humanoid")
+                    local hrp = c:FindFirstChild("HumanoidRootPart")
+                    if hum and hum.Health > 0 and hrp then
+                        local d = myRoot and (hrp.Position - myRoot.Position).Magnitude or 0
+                        if d < bestDist then
+                            bestDist = d
+                            best = p
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+
+    local function enterVoid()
+        local cam = workspace.CurrentCamera
+        if not savedCamera then
+            savedCamera = {
+                CFrame = cam.CFrame,
+                CameraSubject = cam.CameraSubject,
+                CameraType = cam.CameraType,
+            }
+            frozenCFrame = cam.CFrame
+        end
+
+        if camConn then
+            camConn:Disconnect()
+            camConn = nil
+        end
+
+        camConn = RS.RenderStepped:Connect(function()
+            if not cfg.rage then return end
+            local c = workspace.CurrentCamera
+            if c then
+                if c.CameraType ~= Enum.CameraType.Scriptable then
+                    c.CameraType = Enum.CameraType.Scriptable
+                end
+                if c.CameraSubject ~= nil then
+                    c.CameraSubject = nil
+                end
+                c.CFrame = frozenCFrame
+            end
+        end)
+    end
+
+    local function exitVoid()
+        if camConn then
+            camConn:Disconnect()
+            camConn = nil
+        end
+        local cam = workspace.CurrentCamera
+        if savedCamera then
+            cam.CameraType = savedCamera.CameraType
+            cam.CameraSubject = savedCamera.CameraSubject
+            cam.CFrame = savedCamera.CFrame
+        else
+            cam.CameraType = Enum.CameraType.Custom
+            local c = LP.Character
+            if c then
+                local hum = c:FindFirstChildOfClass("Humanoid")
+                if hum then cam.CameraSubject = hum end
+            end
+        end
+        savedCamera = nil
+        frozenCFrame = nil
+    end
+
+    local function doVoidSpam()
+        local myRoot = getRoot()
+        if not myRoot then return end
+        local force = cfg.voidForce or 500000
+        local function rand()
+            local m = PC.rng:NextNumber(force * 0.7, force)
+            return PC.rng:NextInteger(0, 1) == 0 and -m or m
+        end
+        myRoot.Velocity = Vector3.new(rand(), PC.rng:NextNumber(force * 0.7, force), rand())
+        myRoot.RotVelocity = Vector3.new(
+            PC.rng:NextNumber(-10000, 10000),
+            PC.rng:NextNumber(-10000, 10000),
+            PC.rng:NextNumber(-10000, 10000)
+        )
+    end
+
+    local function pinBehind(target)
+        local myRoot = getRoot()
+        if not myRoot then return false end
+        if not target then target = rageTarget or nearestTarget() end
+        if not target then return false end
+        local tc = target.Character
+        if not tc then return false end
+        local thrp = tc:FindFirstChild("HumanoidRootPart")
+        local thead = tc:FindFirstChild("Head")
+        if not thrp then return false end
+
+        local look = thrp.CFrame.LookVector
+        local pinPos = thrp.Position - (look * 1.2) + Vector3.new(0, 0.5, 0)
+        myRoot.CFrame = CFrame.new(pinPos, thead and thead.Position or thrp.Position)
+        myRoot.Velocity = Vector3.zero
+        myRoot.RotVelocity = Vector3.zero
+
+        local hum = myRoot.Parent and myRoot.Parent:FindFirstChildOfClass("Humanoid")
+        if hum then hum.AutoRotate = false end
+
+        return true
+    end
+
+    local function startRage()
+        if rageThread then return end
+        rageThread = task.spawn(function()
+            while cfg.rage do
+                if cfg.rageActive and rageTarget then
+                    pinBehind(rageTarget)
+                else
+                    doVoidSpam()
+                end
+                task.wait(cfg.rageDelay)
+            end
+            rageThread = nil
+        end)
+    end
+
+    local function stopRage()
+        cfg.rage = false
+        cfg.rageActive = false
+        if rageThread then
+            task.cancel(rageThread)
+            rageThread = nil
+        end
+        rageTarget = nil
+        exitVoid()
+    end
+    PC.stopRage = stopRage
+
+    if lockConn then lockConn:Disconnect() end
+    lockConn = UIS.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        if not cfg.rage then return end
+
+        local isFire = input.UserInputType == Enum.UserInputType.MouseButton1
+        local isAim = input.UserInputType == Enum.UserInputType.MouseButton2
+
+        if isFire or isAim then
+            rageTarget = nearestTarget()
+            if rageTarget then
+                cfg.rageActive = true
+                pinBehind(rageTarget)
+                toast("RAGE: locked on " .. rageTarget.Name, T.ok)
+            else
+                toast("RAGE: no target", T.warn)
+            end
+        end
+    end)
+
+    if endConn then endConn:Disconnect() end
+    endConn = UIS.InputEnded:Connect(function(input, gp)
+        if gp then return end
+
+        local isFire = input.UserInputType == Enum.UserInputType.MouseButton1
+        local isAim = input.UserInputType == Enum.UserInputType.MouseButton2
+
+        if isFire or isAim then
+            if cfg.rageActive then
+                cfg.rageActive = false
+                rageTarget = nil
+                toast("RAGE: released", T.warn)
+            end
+        end
+    end)
+
+    local function setRage(state)
+        cfg.rage = state
+        if state then
+            PC.btnRage.BackgroundColor3 = T.accent
+            PC.btnRage.TextColor3 = T.bg
+            PC.btnRage.Text = "RAGE: ON"
+            enterVoid()
+            startRage()
+            toast("Rage ON", T.ok)
+        else
+            PC.btnRage.BackgroundColor3 = T.panel2
+            PC.btnRage.TextColor3 = T.text
+            PC.btnRage.Text = "RAGE: OFF"
+            stopRage()
+            toast("Rage OFF", T.warn)
+        end
+    end
+    PC.setRage = setRage
+
+    local combatPage = PC.pgCombat or PC.pgRage
+    if not combatPage then
+        warn("[NEXUS] no page for Rage toggle")
+        return
+    end
+
+    local page = combatPage
+    for _, c in ipairs(combatPage:GetDescendants()) do
+        if c:IsA("ScrollingFrame") then
+            page = c
+            break
+        end
+    end
+
+    local function nextY()
+        local highest = 4
+        for _, c in ipairs(page:GetChildren()) do
+            if c:IsA("GuiObject") and c.Visible then
+                local b = c.Position.Y.Offset + c.Size.Y.Offset
+                if b > highest then highest = b end
+            end
+        end
+        return highest + 8
+    end
+
+    local baseY = nextY()
+
+    PC.mkHeader(page, baseY, "RAGE")
+    PC.btnRage = PC.mkBtn(page, baseY + 28, 1, 0, "RAGE: OFF", false)
+    PC.btnRage.MouseButton1Click:Connect(function()
+        setRage(not cfg.rage)
+    end)
+
+    PC.ragePin = pinBehind
+    PC.rageNearest = nearestTarget
+end
